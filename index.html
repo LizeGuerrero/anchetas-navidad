@@ -86,6 +86,14 @@
   .tabla tr.rapida input.falta-dato { border-color:var(--rojo); background:#fff5f4; }
   .tabla tr.rapida input:disabled { background:#f1f3f4; }
   .tabla tr.pendiente td { color:var(--gris); font-style:italic; }
+  .celda-nombre { position:relative; }
+  #lista-caja { min-height:340px; } /* deja espacio para las sugerencias de nombre */
+  #r-sugerencias { position:absolute; left:4px; right:4px; top:100%; z-index:3; background:#fff; border:1px solid var(--borde);
+    border-radius:8px; box-shadow:0 6px 20px rgba(0,0,0,.15); max-height:280px; overflow-y:auto; }
+  #r-sugerencias div { padding:8px 10px; cursor:pointer; font-size:14px; border-bottom:1px solid #f1f3f4; }
+  #r-sugerencias div.activa, #r-sugerencias div:hover { background:#e6f4ea; }
+  #r-sugerencias small { color:var(--gris); display:block; }
+  #r-sugerencias .ya-esta { color:var(--rojo); }
   #r-estado { min-height:20px; font-size:14px; margin:6px 2px; }
   #r-estado.error { color:var(--rojo); font-weight:600; }
   #r-estado.ok { color:var(--verde); font-weight:600; }
@@ -111,7 +119,7 @@
 </div>
 <header>
   <h1>🎄 Anchetas navideñas · <span id="sede-actual"></span></h1>
-  <p>Escribe la cédula en la fila amarilla de la tabla y Enter. Para buscar por nombre usa ➕ Buscar o agregar.</p>
+  <p>Escribe la cédula o el nombre en la fila amarilla de la tabla y Enter.</p>
   <button id="cambiar-sede" onclick="pedirSede()">Cambiar sede</button>
   <button id="abrir-buscar" onclick="abrirBuscar()">➕ Buscar o agregar</button>
 </header>
@@ -229,11 +237,14 @@
   function cerrarBuscar() { $('buscar-pantalla').classList.add('oculto'); document.body.style.overflow = ''; }
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('buscar-pantalla').classList.contains('oculto')) cerrarBuscar(); });
 
-  const ETIQUETA = { telefono: 'Teléfono', nacimiento: 'Nacimiento', documento: 'Cédula y Enter', correo: 'Correo', nombre: 'Nombre' };
+  const ETIQUETA = { telefono: 'Teléfono', nacimiento: 'Nacimiento', documento: 'Cédula y Enter', correo: 'Correo', nombre: 'Nombre (buscar)' };
+  function enCasilla(id, ev, fn) { const c = $(id); if (c) c.addEventListener(ev, fn); }
   function armarTabla() {
     const celda = (k) => {
       if (k === 'numero') return '<td>＋</td>';
       if (k === 'sede') return '<td id="r-sede">' + esc(SEDE) + '</td>';
+      if (k === 'nombre') return '<td class="celda-nombre"><input id="r-nombre" placeholder="Nombre (buscar)" autocomplete="off">' +
+        '<div id="r-sugerencias" class="oculto"></div></td>';
       const extra = k === 'documento' ? ' inputmode="numeric" autocomplete="off"' : k === 'telefono' ? ' inputmode="numeric"' : '';
       return `<td><input id="r-${k}" placeholder="${ETIQUETA[k] || ''}"${extra}${k === 'documento' ? '' : ' disabled'}></td>`;
     };
@@ -241,11 +252,24 @@
       '<tr class="rapida">' + LISTA.claves.map(celda).join('') + '</tr></thead><tbody id="cuerpo"></tbody></table>' +
       '<div id="r-estado"></div>';
     $('lista-caja').parentNode.insertBefore($('r-estado'), $('lista-caja'));
-    $('r-documento').addEventListener('input', () => { if (RAPIDA.persona !== undefined) limpiarRapida(true); });
-    $('r-documento').addEventListener('change', () => { if (RAPIDA.persona === undefined && $('r-documento').value.replace(/\D/g, '').length >= 5) consultarCedula(); });
+    enCasilla('r-documento', 'input', () => { if (RAPIDA.persona !== undefined && RAPIDA.origen !== 'nombre') limpiarRapida(true, 'documento'); });
+    enCasilla('r-nombre', 'input', () => { if (RAPIDA.persona !== undefined) limpiarRapida(true, 'nombre'); sugerir(); });
+    enCasilla('r-nombre', 'blur', () => setTimeout(() => $('r-sugerencias').classList.add('oculto'), 200));
+    enCasilla('r-documento', 'change', () => { if (RAPIDA.persona === undefined && $('r-documento').value.replace(/\D/g, '').length >= 5) consultarCedula(); });
     LISTA.claves.forEach((k) => {
       const c = $('r-' + k); if (!c) return;
-      c.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); k === 'documento' && RAPIDA.persona === undefined ? consultarCedula() : confirmarRapida(); } });
+      c.addEventListener('keydown', (e) => {
+        if (k === 'nombre' && !$('r-sugerencias').classList.contains('oculto') && SUG.lista.length) {
+          if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); SUG.i = (SUG.i + (e.key === 'ArrowDown' ? 1 : -1) + SUG.lista.length) % SUG.lista.length; pintarSug(); return; }
+          if (e.key === 'Enter') { e.preventDefault(); elegir(SUG.i); return; }
+          if (e.key === 'Escape') { $('r-sugerencias').classList.add('oculto'); return; }
+        }
+        if (e.key !== 'Enter') return;
+        e.preventDefault();
+        if (k === 'documento' && RAPIDA.persona === undefined) consultarCedula();
+        else if (k === 'nombre' && RAPIDA.persona === undefined) nombreNuevo();
+        else confirmarRapida();
+      });
     });
   }
   function pintarLista() {
@@ -265,14 +289,61 @@
   // ----- Fila rápida -----
   const RAPIDA = { persona: undefined }; // undefined = sin consultar; null = no está en la base; objeto = encontrada
   function estado(texto, tipo) { $('r-estado').textContent = texto; $('r-estado').className = tipo || ''; }
-  function limpiarRapida(dejarCedula) {
-    RAPIDA.persona = undefined;
+  /** Deja la fila como al principio. conservar = 'documento' o 'nombre': esa casilla no se borra (la están escribiendo). */
+  function limpiarRapida(dejar, conservar) {
+    RAPIDA.persona = undefined; RAPIDA.origen = null;
     LISTA.claves.forEach((k) => {
-      const c = $('r-' + k); if (!c || k === 'documento') return;
-      c.value = ''; c.disabled = true; c.placeholder = ETIQUETA[k] || ''; c.classList.remove('falta-dato');
+      const c = $('r-' + k); if (!c) return;
+      if (dejar && k === (conservar || 'documento')) return;
+      c.value = ''; c.placeholder = ETIQUETA[k] || ''; c.classList.remove('falta-dato');
+      c.disabled = !(k === 'documento' || k === 'nombre');
     });
-    if (!dejarCedula) $('r-documento').value = '';
+    $('r-sugerencias').classList.add('oculto');
     estado('');
+  }
+  // Sugerencias de nombre (de la lista liviana que ya está en el navegador: instantáneo)
+  const SUG = { lista: [], i: 0 };
+  function sugerir() {
+    const palabras = norm($('r-nombre').value).split(' ').filter((w) => w.length >= 2);
+    if (!INDICE || palabras.join('').length < 3) { SUG.lista = []; $('r-sugerencias').classList.add('oculto'); return; }
+    SUG.lista = INDICE.filter((p) => palabras.every((w) => p.n.indexOf(w) >= 0)).slice(0, 8); SUG.i = 0;
+    pintarSug();
+  }
+  function pintarSug() {
+    const caja = $('r-sugerencias');
+    if (!SUG.lista.length) { caja.innerHTML = '<div><small>No está en la base. Enter para agregarla como persona nueva.</small></div>'; caja.classList.remove('oculto'); return; }
+    caja.innerHTML = SUG.lista.map((p, i) => `<div class="${i === SUG.i ? 'activa' : ''}" onmousedown="elegir(${i})">${esc(p.nombre)}` +
+      `<small>${esc(p.sede || '')} · Tel ${esc(p.telefono || '—')} · Doc ${esc(p.documento || '—')}` +
+      (p.yaEsteAnio ? ' · <span class="ya-esta">ya está este año</span>' : '') + '</small></div>').join('');
+    caja.classList.remove('oculto');
+  }
+  function elegir(i) {
+    const p = SUG.lista[i]; if (!p) return;
+    $('r-sugerencias').classList.add('oculto');
+    $('r-nombre').value = p.nombre;
+    if (p.yaEsteAnio) { estado(p.nombre + ' ya está en la lista de este año.', 'error'); return; }
+    mostrarPersona(p, 'nombre');
+  }
+  function nombreNuevo() {
+    const nombre = $('r-nombre').value.trim();
+    if (nombre.length < 3) { estado('Escribe el nombre completo.', 'error'); return; }
+    RAPIDA.persona = null; RAPIDA.origen = 'nombre';
+    ['telefono', 'nacimiento', 'correo'].forEach((k) => { const c = $('r-' + k); if (c) c.disabled = false; });
+    estado('Persona nueva: escribe la cédula y el teléfono si los tienes, y Enter para agregar en ' + SEDE + '.', '');
+    $('r-documento').focus();
+  }
+  /** Llena la fila con alguien encontrado (por cédula o por nombre) y marca en rojo lo que falta. */
+  function mostrarPersona(p, origen) {
+    RAPIDA.persona = p; RAPIDA.origen = origen;
+    const habilitar = (k, falta, ph) => { const c = $('r-' + k); if (!c) return; c.disabled = false; c.placeholder = ph; c.classList.toggle('falta-dato', !!falta); };
+    $('r-nombre').value = p.nombre;
+    if (origen === 'nombre') habilitar('documento', !p.documento, p.documento ? p.documento + ' (igual)' : 'falta');
+    habilitar('telefono', !p.telefono, p.telefono ? p.telefono + ' (igual)' : 'falta');
+    habilitar('nacimiento', !p.tieneNacimiento, p.tieneNacimiento ? '(ya está)' : 'falta');
+    habilitar('correo', false, 'Correo (opcional)');
+    estado(p.nombre + (p.desdeErp ? ' (World Office)' : ' · recibió en ' + p.anios) + '. Enter para agregar en ' + SEDE + ' (llena lo rojo si lo tienes).', 'ok');
+    const falta = ['documento', 'telefono', 'nacimiento'].find((k) => $('r-' + k) && $('r-' + k).classList.contains('falta-dato'));
+    (falta ? $('r-' + falta) : $('r-' + (origen === 'nombre' ? 'nombre' : 'documento'))).focus();
   }
   function consultarCedula() {
     if (!SEDE) { pedirSede(); return; }
@@ -281,23 +352,13 @@
     estado('Buscando ' + doc + '…');
     google.script.run.withSuccessHandler((p) => {
       if (($('r-documento').value || '').replace(/\D/g, '') !== doc) return; // ya cambiaron la cédula
-      RAPIDA.persona = p;
-      const habilitar = (k, falta, ph) => { const c = $('r-' + k); if (!c) return; c.disabled = false; c.placeholder = ph; c.classList.toggle('falta-dato', !!falta); };
-      if (p && p.yaEsteAnio) { estado(p.nombre + ' ya está en la lista de este año.', 'error'); RAPIDA.persona = undefined; return; }
-      if (p) {
-        $('r-nombre').value = p.nombre;
-        habilitar('telefono', !p.telefono, p.telefono ? p.telefono + ' (igual)' : 'falta');
-        habilitar('nacimiento', !p.tieneNacimiento, p.tieneNacimiento ? '(ya está)' : 'falta');
-        habilitar('correo', false, 'Correo (opcional)');
-        estado(p.nombre + (p.desdeErp ? ' (World Office)' : ' · recibió en ' + p.anios) + '. Completa lo que falta y Enter para agregar en ' + SEDE + '.', 'ok');
-        const falta = ['telefono', 'nacimiento'].find((k) => $('r-' + k) && $('r-' + k).classList.contains('falta-dato'));
-        (falta ? $('r-' + falta) : $('r-documento')).focus();
-      } else {
-        habilitar('nombre', true, 'Nombre completo'); habilitar('telefono', false, 'Teléfono');
-        habilitar('nacimiento', false, 'Nacimiento'); habilitar('correo', false, 'Correo (opcional)');
-        estado('No está en la base. Escribe el nombre y Enter para agregarla como persona nueva.', '');
-        $('r-nombre').focus();
-      }
+      if (p && p.yaEsteAnio) { estado(p.nombre + ' ya está en la lista de este año.', 'error'); return; }
+      if (p) { mostrarPersona(p, 'cedula'); return; }
+      RAPIDA.persona = null; RAPIDA.origen = 'cedula';
+      ['telefono', 'nacimiento', 'correo'].forEach((k) => { const c = $('r-' + k); if (c) c.disabled = false; });
+      const n = $('r-nombre'); n.classList.add('falta-dato'); n.placeholder = 'Nombre completo';
+      estado('No está en la base. Escribe el nombre y Enter para agregarla como persona nueva.', '');
+      n.focus();
     }).withFailureHandler((e) => estado(e.message, 'error')).porCedula(doc);
   }
   function confirmarRapida() {
@@ -309,13 +370,13 @@
     if (!p) { cambios.nombre = val('nombre').toUpperCase(); if (cambios.nombre.length < 3) { estado('Escribe el nombre completo.', 'error'); $('r-nombre').focus(); return; } }
     const nombre = p ? p.nombre : cambios.nombre;
     agregarOptimista(p ? p.clave : null, cambios, { nombre, telefono: cambios.telefono || (p && p.telefono) || '',
-      nacimiento: cambios.nacimiento, documento: doc, correo: cambios.correo }, (r) => estado(r.mensaje, r.ok ? 'ok' : 'error'));
+      nacimiento: cambios.nacimiento, documento: doc || (p && p.documento) || '', correo: cambios.correo }, (r) => estado(r.mensaje, r.ok ? 'ok' : 'error'));
     limpiarRapida(false); estado('Guardando a ' + nombre + '…'); $('r-documento').focus();
   }
 
   /** Pone la fila en la tabla de una vez y la confirma cuando la hoja responde (si falla, la quita). */
   function agregarOptimista(clave, cambios, vista, alTerminar) {
-    const fila = LISTA ? LISTA.claves.map((k) => k === 'numero' ? '…' : k === 'sede' ? SEDE : (vista[k] || '')) : null;
+    const fila = LISTA && LISTA.claves ? LISTA.claves.map((k) => k === 'numero' ? '…' : k === 'sede' ? SEDE : (vista[k] || '')) : null;
     if (fila) { fila.pendiente = true; LISTA.filas.push(fila); pintarLista(); }
     const quitar = () => { if (fila) { LISTA.filas = LISTA.filas.filter((f) => f !== fila); pintarLista(); } };
     google.script.run
@@ -394,9 +455,12 @@
         <div class="meta">${esc(p.sede || 'Sin sede')} · Tel ${esc(p.telefono || '—')} · Doc ${esc(p.documento || '—')}
           · ${p.desdeErp ? 'World Office' : 'Recibió en ' + esc(p.anios)}</div>
         ${p.yaEsteAnio ? '<div class="ya">Ya está en la lista de este año</div>' : `
-        <button class="primario" onclick="abrirDatos(${i})">Agregar en ${esc(SEDE)}</button>
+        <div class="fila">
+          <button class="primario" style="margin-top:0" onclick="agregar(${i}, this)">Agregar en ${esc(SEDE)}</button>
+          <button class="secundario" onclick="abrirDatos(${i})">✏️ Agregar con cambios</button>
+        </div>
         <div class="datos oculto" id="datos-${i}">
-          <p class="meta">Revisa los datos. Llena lo que falta o corrige lo que cambió; lo que dejes vacío queda como está.</p>
+          <p class="meta">Llena lo que falta o corrige lo que cambió. Lo que dejes vacío queda igual.</p>
           <label>Teléfono ${p.telefono ? '(actual ' + esc(p.telefono) + ')' : '<b class="falta">falta</b>'}</label>
           <input id="d-telefono-${i}" inputmode="numeric" placeholder="${p.telefono ? 'Dejar igual' : 'Celular'}">
           <label>Fecha de nacimiento ${p.tieneNacimiento ? '(ya la tenemos)' : '<b class="falta">falta</b>'}</label>
@@ -404,7 +468,7 @@
           <label>Documento ${p.documento ? '(actual ' + esc(p.documento) + ')' : '<b class="falta">falta</b>'}</label>
           <input id="d-documento-${i}" inputmode="numeric" placeholder="${p.documento ? 'Dejar igual' : 'Cédula'}">
           ${PIDE_CORREO ? `<label>Correo</label><input id="d-correo-${i}" type="email" inputmode="email" placeholder="Opcional">` : ''}
-          <button class="primario" onclick="agregar(${i}, this)">Confirmar y agregar en ${esc(SEDE)}</button>
+          <button class="primario" onclick="agregar(${i}, this)">Agregar con estos cambios</button>
         </div>`}
       </div>`).join('') + (r.mas ? '<p class="meta">Hay más resultados: escribe más letras.</p>' : '');
   }
@@ -412,7 +476,9 @@
   let MOSTRADOS = [];
   function abrirDatos(i) {
     if (!SEDE) { pedirSede(); return; }
+    const abierto = !$('datos-' + i).classList.contains('oculto');
     document.querySelectorAll('.datos').forEach((d) => d.classList.add('oculto'));
+    if (abierto) return; // segundo toque: se cierra
     $('datos-' + i).classList.remove('oculto');
     const vacio = $('datos-' + i).querySelector('label b.falta');
     (vacio ? vacio.parentNode.nextElementSibling : $('d-telefono-' + i)).focus();
