@@ -153,7 +153,7 @@
     <label>Teléfono</label>
     <div class="caja"><input id="n-telefono" inputmode="numeric"><button class="mic" data-para="n-telefono" data-numero="1">🎤</button></div>
     <label>Fecha de nacimiento</label>
-    <div class="caja"><input id="n-nacimiento" placeholder="Ej: 30 enero, 1979"><button class="mic" data-para="n-nacimiento">🎤</button></div>
+    <div class="caja"><input id="n-nacimiento" placeholder="Día/mes/año, ej: 21/11/1982"><button class="mic" data-para="n-nacimiento">🎤</button></div>
     <label>Documento de identidad</label>
     <div class="caja"><input id="n-documento" inputmode="numeric"><button class="mic" data-para="n-documento" data-numero="1">🎤</button></div>
     <div id="n-correo-caja" class="oculto"><label>Correo</label><input id="n-correo" type="email" inputmode="email" placeholder="Opcional"></div>
@@ -165,6 +165,36 @@
 
 <script>
   const $ = (id) => document.getElementById(id);
+  /**
+   * Fecha de nacimiento a "21 noviembre, 1982". Acepta día mes año separados por /, -, punto o espacio,
+   * con el mes en número o en letras ("21/11/1982", "21-11-82", "21 nov 1982", "21 de noviembre de 1982").
+   * Si no la entiende, la deja como la escribieron.
+   */
+  function formatearFecha(texto) {
+    const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+    const original = String(texto == null ? '' : texto).trim();
+    const t = original.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')
+      .replace(/(\d)([a-z])/g, '$1 $2').replace(/([a-z])(\d)/g, '$1 $2');
+    const partes = t.split(/[\/\-.,\s]+/).filter((p) => p && p !== 'de' && p !== 'del');
+    if (partes.length < 2 || partes.length > 3) return original;
+    const dia = Number(partes[0]);
+    let mes = /^\d+$/.test(partes[1]) ? Number(partes[1]) : 0;
+    if (!mes) {
+      const p = partes[1] === 'setiembre' ? 'septiembre' : partes[1];
+      const i = MESES.findIndex((m) => p.length >= 3 && m.indexOf(p) === 0);
+      mes = i + 1;
+    }
+    let anio = partes[2] != null ? partes[2] : '';
+    if (anio && !/^\d{2}(\d{2})?$/.test(anio)) return original;
+    if (anio.length === 2) { const yy = new Date().getFullYear() % 100; anio = String(Number(anio) > yy ? 1900 + Number(anio) : 2000 + Number(anio)); }
+    const diasMes = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    if (!/^\d{1,2}$/.test(partes[0]) || !(mes >= 1 && mes <= 12) || !(dia >= 1 && dia <= diasMes[mes - 1])) return original;
+    if (anio && (Number(anio) < 1900 || Number(anio) > new Date().getFullYear())) return original;
+    return dia + ' ' + MESES[mes - 1] + (anio ? ', ' + anio : '');
+  }
+
+  // Al salir de una casilla de fecha, se ve de una vez como quedará: "21 noviembre, 1982"
+  document.addEventListener('change', (e) => { if (/nacimiento/.test(e.target.id || '')) e.target.value = formatearFecha(e.target.value); });
 
   // ---------- Sede y equipo (sin inicio de sesión) ----------
   let SEDE = localStorage.getItem('navidad_sede') || '';
@@ -241,7 +271,7 @@
   function cerrarBuscar() { $('buscar-pantalla').classList.add('oculto'); document.body.style.overflow = ''; }
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('buscar-pantalla').classList.contains('oculto')) cerrarBuscar(); });
 
-  const ETIQUETA = { telefono: 'Teléfono', nacimiento: 'Nacimiento', documento: 'Cédula y Enter', correo: 'Correo', nombre: 'Nombre (buscar)' };
+  const ETIQUETA = { telefono: 'Teléfono', nacimiento: 'Día/mes/año', documento: 'Cédula y Enter', correo: 'Correo', nombre: 'Nombre (buscar)' };
   function enCasilla(id, ev, fn) { const c = $(id); if (c) c.addEventListener(ev, fn); }
   function armarTabla() {
     const celda = (k) => {
@@ -303,7 +333,7 @@
       const nuevo = inp.value.trim();
       if (!guardar || nuevo === String(antes).trim()) { pintarLista(); return; }
       const iNombre = LISTA.claves.indexOf('nombre'), nombreActual = f[iNombre];
-      f[j] = campo === 'nombre' ? nuevo.toUpperCase() : nuevo; f.pendiente = true; pintarLista();
+      f[j] = campo === 'nombre' ? nuevo.toUpperCase() : campo === 'nacimiento' ? formatearFecha(nuevo) : nuevo; f.pendiente = true; pintarLista();
       estado('Guardando el cambio…');
       google.script.run.withSuccessHandler((r) => { f[j] = r.valor; f.pendiente = false; pintarLista(); estado('Cambio guardado.', 'ok'); })
         .withFailureHandler((err) => { f[j] = antes; f.pendiente = false; pintarLista(); estado(err.message, 'error'); })
@@ -405,6 +435,7 @@
 
   /** Pone la fila en la tabla de una vez y la confirma cuando la hoja responde (si falla, la quita). */
   function agregarOptimista(clave, cambios, vista, alTerminar) {
+    if (vista.nacimiento) vista.nacimiento = formatearFecha(vista.nacimiento);
     const fila = LISTA && LISTA.claves ? LISTA.claves.map((k) => k === 'numero' ? '…' : k === 'sede' ? SEDE : (vista[k] || '')) : null;
     if (fila) { fila.pendiente = true; LISTA.filas.push(fila); pintarLista(); }
     const quitar = () => { if (fila) { LISTA.filas = LISTA.filas.filter((f) => f !== fila); pintarLista(); } };
@@ -493,7 +524,7 @@
           <label>Teléfono ${p.telefono ? '(actual ' + esc(p.telefono) + ')' : '<b class="falta">falta</b>'}</label>
           <input id="d-telefono-${i}" inputmode="numeric" placeholder="${p.telefono ? 'Dejar igual' : 'Celular'}">
           <label>Fecha de nacimiento ${p.tieneNacimiento ? '(ya la tenemos)' : '<b class="falta">falta</b>'}</label>
-          <input id="d-nacimiento-${i}" placeholder="${p.tieneNacimiento ? 'Dejar igual' : 'Ej: 30 enero, 1979'}">
+          <input id="d-nacimiento-${i}" placeholder="${p.tieneNacimiento ? 'Dejar igual' : 'Día/mes/año, ej: 21/11/1982'}">
           <label>Documento ${p.documento ? '(actual ' + esc(p.documento) + ')' : '<b class="falta">falta</b>'}</label>
           <input id="d-documento-${i}" inputmode="numeric" placeholder="${p.documento ? 'Dejar igual' : 'Cédula'}">
           ${PIDE_CORREO ? `<label>Correo</label><input id="d-correo-${i}" type="email" inputmode="email" placeholder="Opcional">` : ''}
