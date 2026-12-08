@@ -67,7 +67,20 @@
   .tabla th, .tabla td { border-bottom:1px solid var(--borde); padding:8px 6px; text-align:left; vertical-align:top; }
   .tabla th { background:#e8eaed; position:sticky; top:0; }
   #lista-caja { overflow-x:auto; margin-top:10px; }
-  #ver-lista { background:rgba(255,255,255,.2); color:#fff; padding:6px 10px; font-size:13px; margin:6px 0 0 6px; }
+  #abrir-buscar { background:#fff; color:var(--verde); font-weight:700; padding:8px 14px; font-size:15px; margin:6px 0 0 6px; }
+  #lista-pantalla { max-width:1100px; }
+  .lista-barra { display:flex; gap:8px; align-items:center; }
+  .lista-barra input { flex:1; }
+  .lista-barra .primario { width:auto; margin:0; white-space:nowrap; }
+  /* Buscar o agregar: ventana emergente (en el celular ocupa toda la pantalla) */
+  #buscar-pantalla { position:fixed; inset:0; background:rgba(0,0,0,.45); z-index:4; overflow-y:auto; max-width:none; padding:0; }
+  #buscar-pantalla.oculto { display:none; }
+  .ventana { background:#f6f7f9; max-width:600px; margin:5vh auto; border-radius:14px; padding:14px; box-shadow:0 10px 40px rgba(0,0,0,.3); }
+  .ventana-titulo { display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; }
+  .ventana-titulo h2 { margin:0; font-size:19px; }
+  .cerrar { background:#e8eaed; font-size:18px; padding:8px 14px; }
+  @media (max-width:640px) { .lista-barra .primario { display:none; } }
+  @media (max-width:640px) { .ventana { margin:0; min-height:100%; border-radius:0; box-shadow:none; } }
   #cambiar-sede { background:rgba(255,255,255,.2); color:#fff; padding:6px 10px; font-size:13px; margin-top:6px; }
 </style>
 </head>
@@ -80,19 +93,21 @@
 </div>
 <header>
   <h1>🎄 Anchetas navideñas · <span id="sede-actual"></span></h1>
-  <p>Escribe o di la cédula, el teléfono o el nombre</p>
+  <p>Lista de este año. Toca ➕ para buscar a alguien o agregarlo.</p>
   <button id="cambiar-sede" onclick="pedirSede()">Cambiar sede</button>
-  <button id="ver-lista" onclick="verLista()">📋 Ver lista de este año</button>
+  <button id="abrir-buscar" onclick="abrirBuscar()">➕ Buscar o agregar</button>
 </header>
-<main id="lista-pantalla" class="oculto">
-  <div class="caja">
-    <input id="lista-filtro" placeholder="Filtrar por nombre, sede, teléfono o documento" autocomplete="off">
-    <button class="secundario" onclick="cerrarLista()">Volver</button>
+<main id="lista-pantalla">
+  <div class="lista-barra">
+    <input id="lista-filtro" placeholder="Filtrar la lista por nombre, sede, teléfono o documento" autocomplete="off">
+    <button class="primario" onclick="abrirBuscar()">➕ Buscar o agregar</button>
   </div>
   <p class="meta" id="lista-cuenta"></p>
   <div id="lista-caja"></div>
 </main>
-<main id="buscar-pantalla">
+<main id="buscar-pantalla" class="oculto" onclick="if (event.target === this) cerrarBuscar()">
+ <div class="ventana">
+  <div class="ventana-titulo"><h2>Buscar o agregar</h2><button class="cerrar" onclick="cerrarBuscar()" title="Cerrar">✕</button></div>
   <div class="caja">
     <input id="q" placeholder="Ej: 16915122, 3154251654 o carlos triviño" autocomplete="off" inputmode="search">
     <button class="mic" data-para="q" title="Dictar">🎤</button>
@@ -114,6 +129,7 @@
     <div id="n-correo-caja" class="oculto"><label>Correo</label><input id="n-correo" type="email" inputmode="email" placeholder="Opcional"></div>
     <button class="primario" id="n-agregar">Agregar a la lista</button>
   </div>
+ </div>
 </main>
 
 <script>
@@ -124,7 +140,7 @@
   function pedirSede() { $('sede-pantalla').classList.remove('oculto'); }
   function ponerSede(s) {
     SEDE = s; localStorage.setItem('navidad_sede', s);
-    $('sede-actual').textContent = s; $('sede-pantalla').classList.add('oculto'); $('q').focus();
+    $('sede-actual').textContent = s; $('sede-pantalla').classList.add('oculto');
   }
   if (SEDE) $('sede-actual').textContent = SEDE; else pedirSede();
   const PALABRAS = { cero:0, uno:1, una:1, dos:2, tres:3, cuatro:4, cinco:5, seis:6, siete:7, ocho:8, nueve:9 };
@@ -170,14 +186,20 @@
   });
 
   // ---------- Lista de este año (solo los que ya están) ----------
+  // Es la pantalla principal: se carga al abrir y se vuelve a cargar después de cada persona agregada.
   let LISTA = null;
-  function verLista() {
-    $('buscar-pantalla').classList.add('oculto'); $('lista-pantalla').classList.remove('oculto');
-    $('lista-caja').innerHTML = '<p class="meta">Cargando…</p>';
+  function cargarLista() {
+    if (!LISTA) $('lista-caja').innerHTML = '<p class="meta">Cargando la lista…</p>';
+    else $('lista-cuenta').textContent += ' · actualizando…';
     google.script.run.withSuccessHandler((r) => { LISTA = r; pintarLista(); })
-      .withFailureHandler((e) => { $('lista-caja').innerHTML = '<p class="ya">' + esc(e.message) + '</p>'; }).listaEsteAnio();
+      .withFailureHandler((e) => { if (!LISTA) $('lista-caja').innerHTML = '<p class="ya">' + esc(e.message) + '</p>'; }).listaEsteAnio();
   }
-  function cerrarLista() { $('lista-pantalla').classList.add('oculto'); $('buscar-pantalla').classList.remove('oculto'); }
+  function abrirBuscar() {
+    if (!SEDE) { pedirSede(); return; }
+    $('buscar-pantalla').classList.remove('oculto'); document.body.style.overflow = 'hidden'; $('q').focus();
+  }
+  function cerrarBuscar() { $('buscar-pantalla').classList.add('oculto'); document.body.style.overflow = ''; }
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('buscar-pantalla').classList.contains('oculto')) cerrarBuscar(); });
   function pintarLista() {
     if (!LISTA) return;
     const palabras = norm($('lista-filtro').value).split(' ').filter(Boolean);
@@ -186,9 +208,10 @@
     $('lista-cuenta').textContent = `${LISTA.filas.length} personas en la lista (Norte ${norte}, Sur ${LISTA.filas.length - norte})` +
       (palabras.length ? ` · ${filas.length} con ese filtro` : '');
     $('lista-caja').innerHTML = '<table class="tabla"><thead><tr>' + LISTA.titulos.map((t) => `<th>${esc(t)}</th>`).join('') +
-      '</tr></thead><tbody>' + filas.map((f) => '<tr>' + f.map((x) => `<td>${esc(x)}</td>`).join('') + '</tr>').join('') + '</tbody></table>';
+      '</tr></thead><tbody>' + filas.slice().reverse().map((f) => '<tr>' + f.map((x) => `<td>${esc(x)}</td>`).join('') + '</tr>').join('') + '</tbody></table>';
   }
   $('lista-filtro').addEventListener('input', pintarLista);
+  cargarLista();
 
   // ---------- Búsqueda ----------
   let espera, ultima = 0, INDICE = null;
@@ -292,7 +315,7 @@
         aviso(r.mensaje, !r.ok);
         const p = INDICE && INDICE.find((x) => x.clave === clave);
         if (p) p.yaEsteAnio = true;
-        if (r.ok) { $('q').value = ''; $('resultados').innerHTML = ''; $('q').focus(); } else boton.disabled = false;
+        if (r.ok) { $('q').value = ''; $('resultados').innerHTML = ''; $('q').focus(); cargarLista(); } else boton.disabled = false;
       })
       .withFailureHandler((e) => { aviso(e.message, true); boton.disabled = false; boton.textContent = 'Confirmar y agregar en ' + SEDE; })
       .agregar(clave, SEDE, cambios);
@@ -306,7 +329,7 @@
     google.script.run
       .withSuccessHandler((r) => {
         aviso(r.mensaje, !r.ok);
-        if (r.ok) ['n-nombre','n-telefono','n-nacimiento','n-documento','n-correo'].forEach((id) => $(id).value = '');
+        if (r.ok) { ['n-nombre','n-telefono','n-nacimiento','n-documento','n-correo'].forEach((id) => $(id).value = ''); cargarLista(); }
       })
       .withFailureHandler((e) => aviso(e.message, true))
       .agregar(null, SEDE, datos);
