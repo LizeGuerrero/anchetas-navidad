@@ -80,6 +80,24 @@
   .ventana-titulo h2 { margin:0; font-size:19px; }
   .cerrar { background:#e8eaed; font-size:18px; padding:8px 14px; }
   @media (max-width:640px) { .lista-barra .primario { display:none; } }
+  /* Fila vacía de la tabla para escribir la cédula (como un BUSCARV) */
+  .tabla tr.rapida td { background:#fffbe6; padding:4px; }
+  .tabla tr.rapida input { font-size:14px; padding:7px 8px; border-radius:6px; min-width:90px; }
+  .tabla tr.rapida input.falta-dato { border-color:var(--rojo); background:#fff5f4; }
+  .tabla tr.rapida input:disabled { background:#f1f3f4; }
+  .tabla tr.pendiente td { color:var(--gris); font-style:italic; }
+  #r-estado { min-height:20px; font-size:14px; margin:6px 2px; }
+  #r-estado.error { color:var(--rojo); font-weight:600; }
+  #r-estado.ok { color:var(--verde); font-weight:600; }
+  /* En computador el panel de buscar/agregar queda fijo al lado de la tabla */
+  @media (min-width:1000px) {
+    #contenedor { display:flex; align-items:flex-start; gap:18px; max-width:1700px; margin:0 auto; padding:0 16px; }
+    #lista-pantalla { flex:1; min-width:0; max-width:none; padding:14px 0; }
+    #buscar-pantalla, #buscar-pantalla.oculto { display:block; position:sticky; top:0; inset:auto; background:none; width:440px;
+      flex:none; max-height:100vh; overflow-y:auto; z-index:1; }
+    .ventana { margin:14px 0; box-shadow:0 2px 12px rgba(0,0,0,.08); border:1px solid var(--borde); }
+    .cerrar, #abrir-buscar, .lista-barra .primario { display:none; }
+  }
   @media (max-width:640px) { .ventana { margin:0; min-height:100%; border-radius:0; box-shadow:none; } }
   #cambiar-sede { background:rgba(255,255,255,.2); color:#fff; padding:6px 10px; font-size:13px; margin-top:6px; }
 </style>
@@ -93,10 +111,11 @@
 </div>
 <header>
   <h1>🎄 Anchetas navideñas · <span id="sede-actual"></span></h1>
-  <p>Lista de este año. Toca ➕ para buscar a alguien o agregarlo.</p>
+  <p>Escribe la cédula en la fila amarilla de la tabla y Enter. Para buscar por nombre usa ➕ Buscar o agregar.</p>
   <button id="cambiar-sede" onclick="pedirSede()">Cambiar sede</button>
   <button id="abrir-buscar" onclick="abrirBuscar()">➕ Buscar o agregar</button>
 </header>
+<div id="contenedor">
 <main id="lista-pantalla">
   <div class="lista-barra">
     <input id="lista-filtro" placeholder="Filtrar la lista por nombre, sede, teléfono o documento" autocomplete="off">
@@ -131,6 +150,7 @@
   </div>
  </div>
 </main>
+</div>
 
 <script>
   const $ = (id) => document.getElementById(id);
@@ -141,6 +161,7 @@
   function ponerSede(s) {
     SEDE = s; localStorage.setItem('navidad_sede', s);
     $('sede-actual').textContent = s; $('sede-pantalla').classList.add('oculto');
+    if ($('r-sede')) $('r-sede').textContent = s;
   }
   if (SEDE) $('sede-actual').textContent = SEDE; else pedirSede();
   const PALABRAS = { cero:0, uno:1, una:1, dos:2, tres:3, cuatro:4, cinco:5, seis:6, siete:7, ocho:8, nueve:9 };
@@ -186,32 +207,126 @@
   });
 
   // ---------- Lista de este año (solo los que ya están) ----------
-  // Es la pantalla principal: se carga al abrir y se vuelve a cargar después de cada persona agregada.
+  // Es la pantalla principal. Arriba tiene una fila vacía: se escribe la cédula y se llena sola (como un BUSCARV).
+  // Agregar es "optimista": la fila aparece de una vez en gris y se confirma cuando la hoja responde.
   let LISTA = null;
+  const ancho = () => window.matchMedia('(min-width:1000px)').matches;
   function cargarLista() {
     if (!LISTA) $('lista-caja').innerHTML = '<p class="meta">Cargando la lista…</p>';
-    else $('lista-cuenta').textContent += ' · actualizando…';
-    google.script.run.withSuccessHandler((r) => { LISTA = r; pintarLista(); })
-      .withFailureHandler((e) => { if (!LISTA) $('lista-caja').innerHTML = '<p class="ya">' + esc(e.message) + '</p>'; }).listaEsteAnio();
+    google.script.run.withSuccessHandler((r) => {
+      const pendientes = LISTA ? LISTA.filas.filter((f) => f.pendiente) : [];
+      const primera = !LISTA;
+      LISTA = r; LISTA.filas = LISTA.filas.concat(pendientes);
+      if (primera) armarTabla();
+      pintarLista();
+    }).withFailureHandler((e) => { if (!LISTA) $('lista-caja').innerHTML = '<p class="ya">' + esc(e.message) + '</p>'; }).listaEsteAnio();
   }
   function abrirBuscar() {
     if (!SEDE) { pedirSede(); return; }
-    $('buscar-pantalla').classList.remove('oculto'); document.body.style.overflow = 'hidden'; $('q').focus();
+    if (!ancho()) { $('buscar-pantalla').classList.remove('oculto'); document.body.style.overflow = 'hidden'; }
+    $('q').focus();
   }
   function cerrarBuscar() { $('buscar-pantalla').classList.add('oculto'); document.body.style.overflow = ''; }
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('buscar-pantalla').classList.contains('oculto')) cerrarBuscar(); });
+
+  const ETIQUETA = { telefono: 'Teléfono', nacimiento: 'Nacimiento', documento: 'Cédula y Enter', correo: 'Correo', nombre: 'Nombre' };
+  function armarTabla() {
+    const celda = (k) => {
+      if (k === 'numero') return '<td>＋</td>';
+      if (k === 'sede') return '<td id="r-sede">' + esc(SEDE) + '</td>';
+      const extra = k === 'documento' ? ' inputmode="numeric" autocomplete="off"' : k === 'telefono' ? ' inputmode="numeric"' : '';
+      return `<td><input id="r-${k}" placeholder="${ETIQUETA[k] || ''}"${extra}${k === 'documento' ? '' : ' disabled'}></td>`;
+    };
+    $('lista-caja').innerHTML = '<table class="tabla"><thead><tr>' + LISTA.titulos.map((t) => `<th>${esc(t)}</th>`).join('') + '</tr>' +
+      '<tr class="rapida">' + LISTA.claves.map(celda).join('') + '</tr></thead><tbody id="cuerpo"></tbody></table>' +
+      '<div id="r-estado"></div>';
+    $('lista-caja').parentNode.insertBefore($('r-estado'), $('lista-caja'));
+    $('r-documento').addEventListener('input', () => { if (RAPIDA.persona !== undefined) limpiarRapida(true); });
+    $('r-documento').addEventListener('change', () => { if (RAPIDA.persona === undefined && $('r-documento').value.replace(/\D/g, '').length >= 5) consultarCedula(); });
+    LISTA.claves.forEach((k) => {
+      const c = $('r-' + k); if (!c) return;
+      c.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); k === 'documento' && RAPIDA.persona === undefined ? consultarCedula() : confirmarRapida(); } });
+    });
+  }
   function pintarLista() {
-    if (!LISTA) return;
+    if (!LISTA || !$('cuerpo')) return;
     const palabras = norm($('lista-filtro').value).split(' ').filter(Boolean);
     const filas = LISTA.filas.filter((f) => { const t = norm(f.join(' ')); return palabras.every((w) => t.indexOf(w) >= 0); });
-    const norte = LISTA.filas.filter((f) => f.some((x) => norm(x) === 'NORTE')).length;
-    $('lista-cuenta').textContent = `${LISTA.filas.length} personas en la lista (Norte ${norte}, Sur ${LISTA.filas.length - norte})` +
+    const total = LISTA.filas.length, iSede = LISTA.claves.indexOf('sede');
+    const norte = LISTA.filas.filter((f) => norm(f[iSede]) === 'NORTE').length;
+    $('lista-cuenta').textContent = `${total} personas en la lista (Norte ${norte}, Sur ${total - norte})` +
       (palabras.length ? ` · ${filas.length} con ese filtro` : '');
-    $('lista-caja').innerHTML = '<table class="tabla"><thead><tr>' + LISTA.titulos.map((t) => `<th>${esc(t)}</th>`).join('') +
-      '</tr></thead><tbody>' + filas.slice().reverse().map((f) => '<tr>' + f.map((x) => `<td>${esc(x)}</td>`).join('') + '</tr>').join('') + '</tbody></table>';
+    $('cuerpo').innerHTML = filas.slice().reverse().map((f) => `<tr${f.pendiente ? ' class="pendiente" title="Guardando…"' : ''}>` +
+      f.map((x) => `<td>${esc(x)}</td>`).join('') + '</tr>').join('');
   }
   $('lista-filtro').addEventListener('input', pintarLista);
   cargarLista();
+
+  // ----- Fila rápida -----
+  const RAPIDA = { persona: undefined }; // undefined = sin consultar; null = no está en la base; objeto = encontrada
+  function estado(texto, tipo) { $('r-estado').textContent = texto; $('r-estado').className = tipo || ''; }
+  function limpiarRapida(dejarCedula) {
+    RAPIDA.persona = undefined;
+    LISTA.claves.forEach((k) => {
+      const c = $('r-' + k); if (!c || k === 'documento') return;
+      c.value = ''; c.disabled = true; c.placeholder = ETIQUETA[k] || ''; c.classList.remove('falta-dato');
+    });
+    if (!dejarCedula) $('r-documento').value = '';
+    estado('');
+  }
+  function consultarCedula() {
+    if (!SEDE) { pedirSede(); return; }
+    const doc = ($('r-documento').value || '').replace(/\D/g, '');
+    if (doc.length < 5) { estado('Escribe la cédula completa.', 'error'); return; }
+    estado('Buscando ' + doc + '…');
+    google.script.run.withSuccessHandler((p) => {
+      if (($('r-documento').value || '').replace(/\D/g, '') !== doc) return; // ya cambiaron la cédula
+      RAPIDA.persona = p;
+      const habilitar = (k, falta, ph) => { const c = $('r-' + k); if (!c) return; c.disabled = false; c.placeholder = ph; c.classList.toggle('falta-dato', !!falta); };
+      if (p && p.yaEsteAnio) { estado(p.nombre + ' ya está en la lista de este año.', 'error'); RAPIDA.persona = undefined; return; }
+      if (p) {
+        $('r-nombre').value = p.nombre;
+        habilitar('telefono', !p.telefono, p.telefono ? p.telefono + ' (igual)' : 'falta');
+        habilitar('nacimiento', !p.tieneNacimiento, p.tieneNacimiento ? '(ya está)' : 'falta');
+        habilitar('correo', false, 'Correo (opcional)');
+        estado(p.nombre + (p.desdeErp ? ' (World Office)' : ' · recibió en ' + p.anios) + '. Completa lo que falta y Enter para agregar en ' + SEDE + '.', 'ok');
+        const falta = ['telefono', 'nacimiento'].find((k) => $('r-' + k) && $('r-' + k).classList.contains('falta-dato'));
+        (falta ? $('r-' + falta) : $('r-documento')).focus();
+      } else {
+        habilitar('nombre', true, 'Nombre completo'); habilitar('telefono', false, 'Teléfono');
+        habilitar('nacimiento', false, 'Nacimiento'); habilitar('correo', false, 'Correo (opcional)');
+        estado('No está en la base. Escribe el nombre y Enter para agregarla como persona nueva.', '');
+        $('r-nombre').focus();
+      }
+    }).withFailureHandler((e) => estado(e.message, 'error')).porCedula(doc);
+  }
+  function confirmarRapida() {
+    if (RAPIDA.persona === undefined) { consultarCedula(); return; }
+    const val = (k) => ($('r-' + k) ? $('r-' + k).value.trim() : '');
+    const p = RAPIDA.persona;
+    const doc = val('documento').replace(/\D/g, '');
+    const cambios = { telefono: val('telefono').replace(/\D/g, ''), nacimiento: val('nacimiento'), documento: doc, correo: val('correo') };
+    if (!p) { cambios.nombre = val('nombre').toUpperCase(); if (cambios.nombre.length < 3) { estado('Escribe el nombre completo.', 'error'); $('r-nombre').focus(); return; } }
+    const nombre = p ? p.nombre : cambios.nombre;
+    agregarOptimista(p ? p.clave : null, cambios, { nombre, telefono: cambios.telefono || (p && p.telefono) || '',
+      nacimiento: cambios.nacimiento, documento: doc, correo: cambios.correo }, (r) => estado(r.mensaje, r.ok ? 'ok' : 'error'));
+    limpiarRapida(false); estado('Guardando a ' + nombre + '…'); $('r-documento').focus();
+  }
+
+  /** Pone la fila en la tabla de una vez y la confirma cuando la hoja responde (si falla, la quita). */
+  function agregarOptimista(clave, cambios, vista, alTerminar) {
+    const fila = LISTA ? LISTA.claves.map((k) => k === 'numero' ? '…' : k === 'sede' ? SEDE : (vista[k] || '')) : null;
+    if (fila) { fila.pendiente = true; LISTA.filas.push(fila); pintarLista(); }
+    const quitar = () => { if (fila) { LISTA.filas = LISTA.filas.filter((f) => f !== fila); pintarLista(); } };
+    google.script.run
+      .withSuccessHandler((r) => {
+        if (r.ok && fila) { const i = LISTA.filas.indexOf(fila); if (i >= 0) LISTA.filas[i] = r.fila; pintarLista(); } else if (!r.ok) quitar();
+        if (r.ok && INDICE) { const x = INDICE.find((y) => y.clave === clave); if (x) x.yaEsteAnio = true; }
+        alTerminar(r);
+      })
+      .withFailureHandler((e) => { quitar(); alTerminar({ ok: false, mensaje: e.message }); })
+      .agregar(clave, SEDE, cambios);
+  }
 
   // ---------- Búsqueda ----------
   let espera, ultima = 0, INDICE = null;
@@ -305,34 +420,23 @@
 
   function agregar(i, boton) {
     if (!SEDE) { pedirSede(); return; }
-    const clave = MOSTRADOS[i].clave;
+    const p = MOSTRADOS[i];
     const val = (k) => { const c = $('d-' + k + '-' + i); return c ? c.value.trim() : ''; };
     const cambios = { telefono: (comoNumero(val('telefono')) || val('telefono')).replace(/\D/g, ''), nacimiento: val('nacimiento'),
       documento: (comoNumero(val('documento')) || val('documento')).replace(/\D/g, ''), correo: val('correo') };
-    boton.disabled = true; boton.textContent = 'Agregando…';
-    google.script.run
-      .withSuccessHandler((r) => {
-        aviso(r.mensaje, !r.ok);
-        const p = INDICE && INDICE.find((x) => x.clave === clave);
-        if (p) p.yaEsteAnio = true;
-        if (r.ok) { $('q').value = ''; $('resultados').innerHTML = ''; $('q').focus(); cargarLista(); } else boton.disabled = false;
-      })
-      .withFailureHandler((e) => { aviso(e.message, true); boton.disabled = false; boton.textContent = 'Confirmar y agregar en ' + SEDE; })
-      .agregar(clave, SEDE, cambios);
+    agregarOptimista(p.clave, cambios, { nombre: p.nombre, telefono: cambios.telefono || p.telefono, nacimiento: cambios.nacimiento,
+      documento: cambios.documento || p.documento, correo: cambios.correo }, (r) => aviso(r.mensaje, !r.ok));
+    aviso('Guardando a ' + p.nombre + '…');
+    $('q').value = ''; $('resultados').innerHTML = ''; $('q').focus();
   }
-
   $('n-agregar').addEventListener('click', () => {
     if (!SEDE) { pedirSede(); return; }
-    const datos = { nombre: $('n-nombre').value, telefono: $('n-telefono').value.replace(/\D/g, ''),
+    const datos = { nombre: $('n-nombre').value.trim().toUpperCase(), telefono: $('n-telefono').value.replace(/\D/g, ''),
       nacimiento: $('n-nacimiento').value, documento: $('n-documento').value.replace(/\D/g, ''), correo: $('n-correo').value.trim() };
-    if (!datos.nombre.trim()) { aviso('Escribe el nombre.', true); return; }
-    google.script.run
-      .withSuccessHandler((r) => {
-        aviso(r.mensaje, !r.ok);
-        if (r.ok) { ['n-nombre','n-telefono','n-nacimiento','n-documento','n-correo'].forEach((id) => $(id).value = ''); cargarLista(); }
-      })
-      .withFailureHandler((e) => aviso(e.message, true))
-      .agregar(null, SEDE, datos);
+    if (!datos.nombre) { aviso('Escribe el nombre.', true); return; }
+    agregarOptimista(null, datos, datos, (r) => aviso(r.mensaje, !r.ok));
+    aviso('Guardando a ' + datos.nombre + '…');
+    ['n-nombre','n-telefono','n-nacimiento','n-documento','n-correo'].forEach((id) => $(id).value = '');
   });
 </script>
 </body>
