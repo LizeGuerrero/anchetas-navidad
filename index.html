@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<base target="_top">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Anchetas navideñas</title>
+<script>
+  // Fuera de Google no existe google.script.run: se imita llamando a la misma app de Apps Script.
+  (function () {
+    const API = 'https://script.google.com/macros/s/AKfycbzkT6jbPqaZ2Nmda6aA15TMMQzdIuU_bUTR3VAFh8jGdYhwLdFoBmyp6FGcQ8IgpwQCWA/exec';
+    function llamar(fn, args, ok, mal) {
+      fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ fn: fn, args: args }) })
+        .then((r) => r.json())
+        .then((j) => { if (j.ok) { if (ok) ok(j.valor); } else if (mal) mal(new Error(j.error)); })
+        .catch(() => { if (mal) mal(new Error('No hay conexión. Intenta otra vez.')); });
+    }
+    function corredor() {
+      let ok = null, mal = null, p;
+      const base = {
+        withSuccessHandler(f) { ok = f; return p; },
+        withFailureHandler(f) { mal = f; return p; },
+      };
+      p = new Proxy(base, { get: (t, k) => (k in t ? t[k] : (...args) => llamar(k, args, ok, mal)) });
+      return p;
+    }
+    window.google = { script: { get run() { return corredor(); } } };
+  })();
+</script>
+<style>
+  :root { --rojo:#b3261e; --verde:#1b6e3a; --gris:#5f6368; --borde:#dadce0; }
+  * { box-sizing:border-box; }
+  body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; margin:0; background:#f6f7f9; color:#202124; }
+  header { background:var(--verde); color:#fff; padding:14px 16px; }
+  header h1 { margin:0; font-size:19px; }
+  header p { margin:4px 0 0; font-size:13px; opacity:.9; }
+  main { max-width:560px; margin:0 auto; padding:14px; }
+  .caja { display:flex; gap:8px; }
+  input, select { width:100%; font-size:18px; padding:12px; border:1px solid var(--borde); border-radius:10px; background:#fff; }
+  button { font-size:16px; border:0; border-radius:10px; padding:12px 14px; cursor:pointer; }
+  .mic { background:#fff; border:1px solid var(--borde); font-size:22px; min-width:54px; }
+  .mic.oyendo { background:var(--rojo); color:#fff; border-color:var(--rojo); animation:pulso 1s infinite; }
+  @keyframes pulso { 50% { opacity:.6; } }
+  .primario { background:var(--verde); color:#fff; width:100%; margin-top:10px; }
+  .secundario { background:#e8eaed; color:#202124; }
+  .tarjeta { background:#fff; border:1px solid var(--borde); border-radius:12px; padding:12px; margin-top:10px; }
+  .tarjeta h3 { margin:0 0 4px; font-size:17px; }
+  .meta { color:var(--gris); font-size:14px; }
+  .ya { color:var(--rojo); font-weight:600; font-size:14px; }
+  .falta { color:var(--rojo); }
+  .datos input { width:100%; box-sizing:border-box; }
+  .datos .primario { margin-top:12px; }
+  .fila { display:flex; gap:8px; margin-top:8px; }
+  .fila > * { flex:1; }
+  label { font-size:13px; color:var(--gris); display:block; margin:10px 0 4px; }
+  #aviso { margin-top:12px; padding:12px; border-radius:10px; display:none; font-size:15px; }
+  #aviso.ok { display:block; background:#e6f4ea; color:var(--verde); }
+  #aviso.error { display:block; background:#fce8e6; color:var(--rojo); }
+  .ayuda { color:var(--gris); font-size:13px; margin:6px 2px 0; }
+  .oculto { display:none; }
+  #sede-pantalla { position:fixed; inset:0; background:var(--verde); color:#fff; display:flex; flex-direction:column;
+    align-items:center; justify-content:center; gap:16px; padding:24px; text-align:center; z-index:5; }
+  #sede-pantalla.oculto { display:none; }
+  #sede-pantalla h2 { margin:0; font-size:24px; }
+  #sede-pantalla button { width:100%; max-width:320px; font-size:24px; padding:22px; background:#fff; color:var(--verde); font-weight:700; }
+  .tabla { width:100%; border-collapse:collapse; font-size:14px; background:#fff; }
+  .tabla th, .tabla td { border-bottom:1px solid var(--borde); padding:8px 6px; text-align:left; vertical-align:top; }
+  .tabla th { background:#e8eaed; position:sticky; top:0; }
+  #lista-caja { overflow-x:auto; margin-top:10px; }
+  #ver-lista { background:rgba(255,255,255,.2); color:#fff; padding:6px 10px; font-size:13px; margin:6px 0 0 6px; }
+  #cambiar-sede { background:rgba(255,255,255,.2); color:#fff; padding:6px 10px; font-size:13px; margin-top:6px; }
+</style>
+</head>
+<body>
+<div id="sede-pantalla" class="oculto">
+  <div style="font-size:48px">🎄</div>
+  <h2>¿En qué sede estás?</h2>
+  <button onclick="ponerSede('NORTE')">NORTE</button>
+  <button onclick="ponerSede('SUR')">SUR</button>
+</div>
+<header>
+  <h1>🎄 Anchetas navideñas · <span id="sede-actual"></span></h1>
+  <p>Escribe o di la cédula, el teléfono o el nombre</p>
+  <button id="cambiar-sede" onclick="pedirSede()">Cambiar sede</button>
+  <button id="ver-lista" onclick="verLista()">📋 Ver lista de este año</button>
+</header>
+<main id="lista-pantalla" class="oculto">
+  <div class="caja">
+    <input id="lista-filtro" placeholder="Filtrar por nombre, sede, teléfono o documento" autocomplete="off">
+    <button class="secundario" onclick="cerrarLista()">Volver</button>
+  </div>
+  <p class="meta" id="lista-cuenta"></p>
+  <div id="lista-caja"></div>
+</main>
+<main id="buscar-pantalla">
+  <div class="caja">
+    <input id="q" placeholder="Ej: 16915122, 3154251654 o carlos triviño" autocomplete="off" inputmode="search">
+    <button class="mic" data-para="q" title="Dictar">🎤</button>
+  </div>
+  <p class="ayuda">Toca 🎤 y habla (o el micrófono del teclado del celular). La cédula puedes decirla número por número o completa.</p>
+  <div id="aviso"></div>
+  <div id="resultados"></div>
+
+  <div class="tarjeta" id="nuevo-caja">
+    <h3>¿No aparece? Agregar persona nueva</h3>
+    <label>Nombre completo</label>
+    <div class="caja"><input id="n-nombre"><button class="mic" data-para="n-nombre">🎤</button></div>
+    <label>Teléfono</label>
+    <div class="caja"><input id="n-telefono" inputmode="numeric"><button class="mic" data-para="n-telefono" data-numero="1">🎤</button></div>
+    <label>Fecha de nacimiento</label>
+    <div class="caja"><input id="n-nacimiento" placeholder="Ej: 30 enero, 1979"><button class="mic" data-para="n-nacimiento">🎤</button></div>
+    <label>Documento de identidad</label>
+    <div class="caja"><input id="n-documento" inputmode="numeric"><button class="mic" data-para="n-documento" data-numero="1">🎤</button></div>
+    <div id="n-correo-caja" class="oculto"><label>Correo</label><input id="n-correo" type="email" inputmode="email" placeholder="Opcional"></div>
+    <button class="primario" id="n-agregar">Agregar a la lista</button>
+  </div>
+</main>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+
+  // ---------- Sede y equipo (sin inicio de sesión) ----------
+  let SEDE = localStorage.getItem('navidad_sede') || '';
+  function pedirSede() { $('sede-pantalla').classList.remove('oculto'); }
+  function ponerSede(s) {
+    SEDE = s; localStorage.setItem('navidad_sede', s);
+    $('sede-actual').textContent = s; $('sede-pantalla').classList.add('oculto'); $('q').focus();
+  }
+  if (SEDE) $('sede-actual').textContent = SEDE; else pedirSede();
+  const PALABRAS = { cero:0, uno:1, una:1, dos:2, tres:3, cuatro:4, cinco:5, seis:6, siete:7, ocho:8, nueve:9 };
+
+  /** "uno seis nueve uno" o "16 915 122" -> "16915122" cuando lo dicho es un número. */
+  function comoNumero(texto) {
+    const partes = texto.toLowerCase().replace(/[.,]/g, ' ').split(/\s+/).filter(Boolean);
+    let salida = '', esNumero = partes.length > 0;
+    partes.forEach((p) => {
+      if (/^\d+$/.test(p)) salida += p;
+      else if (p in PALABRAS) salida += PALABRAS[p];
+      else esNumero = false;
+    });
+    return esNumero ? salida : null;
+  }
+
+  // ---------- Voz ----------
+  const Reconocedor = window.SpeechRecognition || window.webkitSpeechRecognition;
+  document.querySelectorAll('.mic').forEach((boton) => {
+    if (!Reconocedor) { boton.title = 'Este navegador no permite dictar. Usa Chrome.'; boton.disabled = true; boton.style.opacity = .4; return; }
+    boton.addEventListener('click', () => {
+      const r = new Reconocedor();
+      r.lang = 'es-CO'; r.interimResults = false; r.maxAlternatives = 1;
+      boton.classList.add('oyendo');
+      r.onresult = (e) => {
+        let t = e.results[0][0].transcript.trim();
+        const n = comoNumero(t);
+        if (n && (boton.dataset.numero || boton.dataset.para === 'q')) t = n;
+        const campo = $(boton.dataset.para);
+        campo.value = boton.dataset.para === 'n-nombre' ? t.toUpperCase() : t;
+        if (boton.dataset.para === 'q') buscar();
+      };
+      r.onerror = (e) => {
+        if (e.error === 'not-allowed' || e.error === 'service-not-allowed' || e.error === 'audio-capture') {
+          // Google puede bloquear el micrófono dentro de las aplicaciones de Apps Script: se usa el del teclado.
+          document.querySelectorAll('.mic').forEach((b) => b.classList.add('oculto'));
+          aviso('Para dictar, toca la casilla y usa el 🎤 del teclado del celular (en Windows: tecla Windows + H).', true);
+        } else aviso('No te entendí, intenta otra vez.', true);
+      };
+      r.onend = () => boton.classList.remove('oyendo');
+      r.start();
+    });
+  });
+
+  // ---------- Lista de este año (solo los que ya están) ----------
+  let LISTA = null;
+  function verLista() {
+    $('buscar-pantalla').classList.add('oculto'); $('lista-pantalla').classList.remove('oculto');
+    $('lista-caja').innerHTML = '<p class="meta">Cargando…</p>';
+    google.script.run.withSuccessHandler((r) => { LISTA = r; pintarLista(); })
+      .withFailureHandler((e) => { $('lista-caja').innerHTML = '<p class="ya">' + esc(e.message) + '</p>'; }).listaEsteAnio();
+  }
+  function cerrarLista() { $('lista-pantalla').classList.add('oculto'); $('buscar-pantalla').classList.remove('oculto'); }
+  function pintarLista() {
+    if (!LISTA) return;
+    const palabras = norm($('lista-filtro').value).split(' ').filter(Boolean);
+    const filas = LISTA.filas.filter((f) => { const t = norm(f.join(' ')); return palabras.every((w) => t.indexOf(w) >= 0); });
+    const norte = LISTA.filas.filter((f) => f.some((x) => norm(x) === 'NORTE')).length;
+    $('lista-cuenta').textContent = `${LISTA.filas.length} personas en la lista (Norte ${norte}, Sur ${LISTA.filas.length - norte})` +
+      (palabras.length ? ` · ${filas.length} con ese filtro` : '');
+    $('lista-caja').innerHTML = '<table class="tabla"><thead><tr>' + LISTA.titulos.map((t) => `<th>${esc(t)}</th>`).join('') +
+      '</tr></thead><tbody>' + filas.map((f) => '<tr>' + f.map((x) => `<td>${esc(x)}</td>`).join('') + '</tr>').join('') + '</tbody></table>';
+  }
+  $('lista-filtro').addEventListener('input', pintarLista);
+
+  // ---------- Búsqueda ----------
+  let espera, ultima = 0, INDICE = null;
+  function norm(t) {
+    return String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase()
+      .replace(/[^A-Z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+  }
+  // Lista liviana (nombre, sede y últimos 4 dígitos) para que buscar por nombre sea instantáneo.
+  let PIDE_CORREO = false;
+  google.script.run.withSuccessHandler((r) => {
+    PIDE_CORREO = !!r.correo;
+    if (PIDE_CORREO) $('n-correo-caja').classList.remove('oculto');
+    INDICE = r.filas.map((f) => ({ clave: f[0], nombre: f[1], sede: f[2], telefono: f[3], documento: f[4], anios: f[5],
+      yaEsteAnio: !!f[6], tieneNacimiento: !!f[7], n: norm(f[1]) }));
+    if ($('q').value.trim()) buscar();
+  }).indice();
+  $('q').addEventListener('input', () => {
+    clearTimeout(espera);
+    espera = setTimeout(buscar, INDICE && !/^[\d\s.]+$/.test($('q').value.trim()) ? 120 : 500);
+  });
+  $('q').addEventListener('keydown', (e) => { if (e.key === 'Enter') buscar(); });
+
+  function aviso(texto, error) {
+    const a = $('aviso'); a.textContent = texto; a.className = error ? 'error' : 'ok';
+    if (!error) setTimeout(() => { a.className = ''; }, 6000);
+  }
+
+  function buscar() {
+    let q = $('q').value.trim();
+    const n = comoNumero(q);
+    if (n) q = n; // "uno seis nueve…" dictado con el teclado
+    if (q.length < 3) { $('resultados').innerHTML = ''; return; }
+    const yo = ++ultima;
+    const esNumero = /^\d+$/.test(q.replace(/[\s.]/g, ''));
+    if (INDICE && !esNumero) {
+      const palabras = norm(q).split(' ').filter((w) => w.length >= 2);
+      if (palabras.join('').length < 3) { $('resultados').innerHTML = ''; return; }
+      const r = INDICE.filter((p) => palabras.every((w) => p.n.indexOf(w) >= 0));
+      pintar({ resultados: r.slice(0, 8), mas: r.length > 8 });
+      return;
+    }
+    $('resultados').innerHTML = '<p class="meta">Buscando…</p>'; // si escriben más, se ignora la respuesta vieja
+    google.script.run
+      .withSuccessHandler((r) => { if (yo === ultima) pintar(r); })
+      .withFailureHandler((e) => { if (yo !== ultima) return; $('resultados').innerHTML = ''; aviso(e.message, true); })
+      .buscar(q);
+  }
+
+  function esc(t) { return String(t || '').replace(/[&<>"]/g, (c) => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;' }[c])); }
+
+  function pintar(r) {
+    const cont = $('resultados');
+    if (!r.resultados.length) {
+      cont.innerHTML = '<p class="meta">No aparece. Agrégalo abajo como persona nueva.</p>';
+      const q = $('q').value.trim();
+      const n = comoNumero(q) || (/^\d[\d .]*$/.test(q) ? q.replace(/\D/g, '') : null);
+      if (n && n.length >= 5) (n.startsWith('3') && n.length === 10 ? $('n-telefono') : $('n-documento')).value = n;
+      else if (!n) $('n-nombre').value = q.toUpperCase();
+      return;
+    }
+    MOSTRADOS = r.resultados;
+    cont.innerHTML = r.resultados.map((p, i) => `
+      <div class="tarjeta">
+        <h3>${esc(p.nombre)}</h3>
+        <div class="meta">${esc(p.sede || 'Sin sede')} · Tel ${esc(p.telefono || '—')} · Doc ${esc(p.documento || '—')}
+          · ${p.desdeErp ? 'World Office' : 'Recibió en ' + esc(p.anios)}</div>
+        ${p.yaEsteAnio ? '<div class="ya">Ya está en la lista de este año</div>' : `
+        <button class="primario" onclick="abrirDatos(${i})">Agregar en ${esc(SEDE)}</button>
+        <div class="datos oculto" id="datos-${i}">
+          <p class="meta">Revisa los datos. Llena lo que falta o corrige lo que cambió; lo que dejes vacío queda como está.</p>
+          <label>Teléfono ${p.telefono ? '(actual ' + esc(p.telefono) + ')' : '<b class="falta">falta</b>'}</label>
+          <input id="d-telefono-${i}" inputmode="numeric" placeholder="${p.telefono ? 'Dejar igual' : 'Celular'}">
+          <label>Fecha de nacimiento ${p.tieneNacimiento ? '(ya la tenemos)' : '<b class="falta">falta</b>'}</label>
+          <input id="d-nacimiento-${i}" placeholder="${p.tieneNacimiento ? 'Dejar igual' : 'Ej: 30 enero, 1979'}">
+          <label>Documento ${p.documento ? '(actual ' + esc(p.documento) + ')' : '<b class="falta">falta</b>'}</label>
+          <input id="d-documento-${i}" inputmode="numeric" placeholder="${p.documento ? 'Dejar igual' : 'Cédula'}">
+          ${PIDE_CORREO ? `<label>Correo</label><input id="d-correo-${i}" type="email" inputmode="email" placeholder="Opcional">` : ''}
+          <button class="primario" onclick="agregar(${i}, this)">Confirmar y agregar en ${esc(SEDE)}</button>
+        </div>`}
+      </div>`).join('') + (r.mas ? '<p class="meta">Hay más resultados: escribe más letras.</p>' : '');
+  }
+
+  let MOSTRADOS = [];
+  function abrirDatos(i) {
+    if (!SEDE) { pedirSede(); return; }
+    document.querySelectorAll('.datos').forEach((d) => d.classList.add('oculto'));
+    $('datos-' + i).classList.remove('oculto');
+    const vacio = $('datos-' + i).querySelector('label b.falta');
+    (vacio ? vacio.parentNode.nextElementSibling : $('d-telefono-' + i)).focus();
+  }
+
+  function agregar(i, boton) {
+    if (!SEDE) { pedirSede(); return; }
+    const clave = MOSTRADOS[i].clave;
+    const val = (k) => { const c = $('d-' + k + '-' + i); return c ? c.value.trim() : ''; };
+    const cambios = { telefono: (comoNumero(val('telefono')) || val('telefono')).replace(/\D/g, ''), nacimiento: val('nacimiento'),
+      documento: (comoNumero(val('documento')) || val('documento')).replace(/\D/g, ''), correo: val('correo') };
+    boton.disabled = true; boton.textContent = 'Agregando…';
+    google.script.run
+      .withSuccessHandler((r) => {
+        aviso(r.mensaje, !r.ok);
+        const p = INDICE && INDICE.find((x) => x.clave === clave);
+        if (p) p.yaEsteAnio = true;
+        if (r.ok) { $('q').value = ''; $('resultados').innerHTML = ''; $('q').focus(); } else boton.disabled = false;
+      })
+      .withFailureHandler((e) => { aviso(e.message, true); boton.disabled = false; boton.textContent = 'Confirmar y agregar en ' + SEDE; })
+      .agregar(clave, SEDE, cambios);
+  }
+
+  $('n-agregar').addEventListener('click', () => {
+    if (!SEDE) { pedirSede(); return; }
+    const datos = { nombre: $('n-nombre').value, telefono: $('n-telefono').value.replace(/\D/g, ''),
+      nacimiento: $('n-nacimiento').value, documento: $('n-documento').value.replace(/\D/g, ''), correo: $('n-correo').value.trim() };
+    if (!datos.nombre.trim()) { aviso('Escribe el nombre.', true); return; }
+    google.script.run
+      .withSuccessHandler((r) => {
+        aviso(r.mensaje, !r.ok);
+        if (r.ok) ['n-nombre','n-telefono','n-nacimiento','n-documento','n-correo'].forEach((id) => $(id).value = '');
+      })
+      .withFailureHandler((e) => aviso(e.message, true))
+      .agregar(null, SEDE, datos);
+  });
+</script>
+</body>
+</html>
