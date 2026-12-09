@@ -12,7 +12,9 @@
   (function () {
     const API = 'https://script.google.com/macros/s/AKfycbzkT6jbPqaZ2Nmda6aA15TMMQzdIuU_bUTR3VAFh8jGdYhwLdFoBmyp6FGcQ8IgpwQCWA/exec';
     function llamar(fn, args, ok, mal) {
-      fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ fn: fn, args: args }) })
+      // Si Google no contesta en 30 s se da por fallida (así la página reintenta en vez de quedarse esperando).
+      const corte = new AbortController(); setTimeout(() => corte.abort(), 30000);
+      fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ fn: fn, args: args }), signal: corte.signal })
         .then((r) => r.json())
         .then((j) => { if (j.ok) { if (ok) ok(j.valor); } else if (mal) mal(new Error(j.error)); })
         .catch(() => { if (mal) mal(new Error('No hay conexión. Intenta otra vez.')); });
@@ -259,16 +261,33 @@
   // Agregar es "optimista": la fila aparece de una vez en gris y se confirma cuando la hoja responde.
   let LISTA = null;
   const ancho = () => window.matchMedia('(min-width:1000px)').matches;
+  // La tabla se arma de una vez (con la última lista guardada en este equipo, o vacía) y luego se actualiza sola.
+  const LISTA_BASE = { titulos: ['N°', 'SEDE', 'DOCUMENTO DE IDENTIDAD', 'NOMBRE', 'TELEFONO', 'FECHA DE NACIMIENTO'],
+    claves: ['numero', 'sede', 'documento', 'nombre', 'telefono', 'nacimiento'], filas: [], hojaFilas: [] };
+  let LISTA_REAL = false;
+  function ponerLista(r) {
+    const pendientes = LISTA ? LISTA.filas.filter((f) => f.pendiente) : [];
+    if (!r.claves || !r.claves.length) r = Object.assign({}, r, { titulos: (LISTA || LISTA_BASE).titulos, claves: (LISTA || LISTA_BASE).claves });
+    const armar = !LISTA || !$('cuerpo') || LISTA.claves.join() !== r.claves.join();
+    r.filas.forEach((f, i) => { f.hoja = r.hojaFilas ? r.hojaFilas[i] : 0; });
+    LISTA = r; LISTA.filas = LISTA.filas.concat(pendientes);
+    if (armar) armarTabla();
+    pintarLista();
+  }
   function cargarLista() {
-    if (!LISTA) $('lista-caja').innerHTML = '<p class="meta">Cargando la lista…</p>';
+    if (!LISTA) {
+      let guardada = null;
+      try { guardada = JSON.parse(localStorage.getItem('navidad_lista') || 'null'); } catch (e) { /* nada */ }
+      ponerLista(guardada && guardada.claves ? guardada : Object.assign({}, LISTA_BASE, { filas: [] }));
+      $('lista-cuenta').textContent = 'Actualizando la lista…';
+    }
     google.script.run.withSuccessHandler((r) => {
-      const pendientes = LISTA ? LISTA.filas.filter((f) => f.pendiente) : [];
-      const primera = !LISTA;
-      r.filas.forEach((f, i) => { f.hoja = r.hojaFilas ? r.hojaFilas[i] : 0; });
-      LISTA = r; LISTA.filas = LISTA.filas.concat(pendientes);
-      if (primera) armarTabla();
-      pintarLista();
-    }).withFailureHandler((e) => { if (!LISTA) $('lista-caja').innerHTML = '<p class="ya">' + esc(e.message) + '</p>'; }).listaEsteAnio();
+      LISTA_REAL = true;
+      ponerLista(r);
+      try { localStorage.setItem('navidad_lista', JSON.stringify({ titulos: LISTA.titulos, claves: LISTA.claves, filas: r.filas, hojaFilas: r.hojaFilas })); } catch (e) { /* lleno */ }
+    }).withFailureHandler(() => {
+      if (!LISTA_REAL) { $('lista-cuenta').textContent = 'Sin conexión, reintentando…'; setTimeout(cargarLista, 3000); }
+    }).listaEsteAnio();
   }
   function abrirBuscar() {
     if (!SEDE) { pedirSede(); return; }
@@ -373,6 +392,28 @@
   });
   $('lista-filtro').addEventListener('input', pintarLista);
   cargarLista();
+  // ----- Tiempo real: cada 10 s pregunta si alguien cambió la lista; si sí, la vuelve a traer -----
+  const VERSION_APP = '12';
+  let ULTIMO_CAMBIO = null, ULTIMA_CARGA = Date.now();
+  function revisarCambios() {
+    if (document.hidden || !LISTA) return;
+    google.script.run.withSuccessHandler((r) => {
+      // Página vieja (guardada en caché del navegador): se recarga sola una vez con la versión nueva.
+      if (r.app && r.app !== VERSION_APP && sessionStorage.getItem('navidad_recargo') !== r.app && /github\.io/.test(location.host)) {
+        sessionStorage.setItem('navidad_recargo', r.app);
+        location.replace(location.pathname + '?v=' + r.app + '-' + Date.now());
+        return;
+      }
+      const ocupado = document.querySelector('#cuerpo input, #cuerpo .si') || LISTA.filas.some((f) => f.pendiente);
+      if (ocupado) return; // no interrumpir a quien está corrigiendo, quitando o agregando: se revisa en la siguiente vuelta
+      const viejo = Date.now() - ULTIMA_CARGA > 120000; // cambios hechos a mano en Drive
+      if ((ULTIMO_CAMBIO !== null && r.cambio !== ULTIMO_CAMBIO) || viejo) { ULTIMA_CARGA = Date.now(); cargarLista(); }
+      ULTIMO_CAMBIO = r.cambio;
+    }).withFailureHandler(() => {}).novedades();
+  }
+  setInterval(revisarCambios, 10000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) revisarCambios(); });
+  revisarCambios();
 
   // ----- Fila rápida -----
   const RAPIDA = { persona: undefined }; // undefined = sin consultar; null = no está en la base; objeto = encontrada
