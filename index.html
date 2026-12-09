@@ -393,7 +393,7 @@
   $('lista-filtro').addEventListener('input', pintarLista);
   cargarLista();
   // ----- Tiempo real: cada 10 s pregunta si alguien cambió la lista; si sí, la vuelve a traer -----
-  const VERSION_APP = '12';
+  const VERSION_APP = '13';
   let ULTIMO_CAMBIO = null, ULTIMA_CARGA = Date.now();
   function revisarCambios() {
     if (document.hidden || !LISTA) return;
@@ -470,7 +470,7 @@
     habilitar('telefono', !p.telefono, p.telefono ? p.telefono + ' (igual)' : 'falta');
     habilitar('nacimiento', !p.tieneNacimiento, p.tieneNacimiento ? '(ya está)' : 'falta');
     habilitar('correo', false, 'Correo (opcional)');
-    estado(p.nombre + (p.desdeErp ? ' (World Office)' : ' · recibió en ' + p.anios) + '. Enter para agregar en ' + SEDE + ' (llena lo rojo si lo tienes).', 'ok');
+    estado(p.nombre + (p.desdeErp ? ' (World Office)' : p.anios === 'Cliente' ? ' · cliente' : ' · recibió en ' + p.anios) + '. Enter para agregar en ' + SEDE + ' (llena lo rojo si lo tienes).', 'ok');
     const falta = ['documento', 'telefono', 'nacimiento'].find((k) => $('r-' + k) && $('r-' + k).classList.contains('falta-dato'));
     (falta ? $('r-' + falta) : $('r-' + (origen === 'nombre' ? 'nombre' : 'documento'))).focus();
   }
@@ -583,7 +583,7 @@
       <div class="tarjeta">
         <h3>${esc(p.nombre)}</h3>
         <div class="meta">${esc(p.sede || 'Sin sede')} · Tel ${esc(p.telefono || '—')} · Doc ${esc(p.documento || '—')}
-          · ${p.desdeErp ? 'World Office' : 'Recibió en ' + esc(p.anios)}</div>
+          · ${p.desdeErp ? 'World Office' : p.anios === 'Cliente' ? 'Cliente' : 'Recibió en ' + esc(p.anios)}</div>
         ${p.yaEsteAnio ? '<div class="ya">Ya está en la lista de este año</div>' : `
         <div class="fila">
           <button class="primario" style="margin-top:0" onclick="agregar(${i}, this)">Agregar en ${esc(SEDE)}</button>
